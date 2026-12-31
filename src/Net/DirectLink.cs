@@ -109,7 +109,7 @@ namespace CrabTogether
         byte[] Proof(byte direction)
         {
             using (var mac = new HMACSHA256(Encoding.ASCII.GetBytes(Code)))
-                return mac.ComputeHash(Combine(Encoding.ASCII.GetBytes("CrabTogether/6"),new byte[]{direction},challenge,response));
+                return mac.ComputeHash(Combine(Encoding.ASCII.GetBytes("CrabTogether/7"),new byte[]{direction},challenge,response));
         }
 
         static bool Match(byte[] data, int offset, byte[] proof)
@@ -283,7 +283,7 @@ namespace CrabTogether
                     connecting = null;
                     Configure(now);
                 }
-                Flush();
+                // Consume any pending Bye before sending the next heartbeat or snapshot.
                 Receive(now);
                 if (socket != null) Flush();
             }
@@ -307,37 +307,50 @@ namespace CrabTogether
 
         public void Dispose()
         {
-            foreach (var child in clients.Values) child.Dispose();
+            var closing=new List<Socket>();
+            foreach (var child in clients.Values) child.Finish(closing);
             clients.Clear();
+            Finish(closing);
+            if (listener != null) { listener.Close(); listener = null; }
+            if(closing.Count==0)return;
+            // A bounded foreground worker can finish orderly shutdown even when the host
+            // process exits immediately. One worker per room, never one per guest.
+            var worker=new System.Threading.Thread(new System.Threading.ThreadStart(delegate {
+                var scratch=new byte[4096];
+                var clock=System.Diagnostics.Stopwatch.StartNew();
+                try
+                {
+                    while(closing.Count>0 && clock.ElapsedMilliseconds<800)
+                    {
+                        for(int i=closing.Count-1;i>=0;i--)
+                        {
+                            Socket s=closing[i];
+                            try { if(!s.Poll(0,SelectMode.SelectRead) || s.Receive(scratch)>0)continue; }
+                            catch(SocketException){}
+                            s.Close();closing.RemoveAt(i);
+                        }
+                        if(closing.Count>0)System.Threading.Thread.Sleep(5);
+                    }
+                }
+                finally {foreach(var s in closing)s.Close();}
+            }));
+            worker.Start();
+        }
+
+        void Finish(List<Socket> closing)
+        {
             if (Ready && socket!=null)
             {
-                // A close with unread inbound snapshots can reset TCP before the peer sees Bye.
-                // Half-close first, then drain on a worker without blocking Unity's frame loop.
                 try
                 {
                     Flush();
-                    Socket closing=socket;
-                    closing.Shutdown(SocketShutdown.Send);
-                    System.Threading.ThreadPool.QueueUserWorkItem(delegate
-                    {
-                        try
-                        {
-                            var scratch=new byte[4096];
-                            var clock=System.Diagnostics.Stopwatch.StartNew();
-                            while(clock.ElapsedMilliseconds<1200)
-                            {
-                                if (closing.Poll(50000,SelectMode.SelectRead) && closing.Receive(scratch)==0) break;
-                            }
-                        }
-                        catch(SocketException) {}
-                        finally { closing.Close(); }
-                    });
+                    socket.Shutdown(SocketShutdown.Send);
+                    closing.Add(socket);
                     socket=null;
                 }
-                catch(SocketException) {}
+                catch(Exception) {}
             }
             Drop();
-            if (listener != null) { listener.Close(); listener = null; }
         }
     }
 }

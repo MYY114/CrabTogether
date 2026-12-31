@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
@@ -23,7 +23,8 @@ namespace CrabTogether
         Pong = 8,
         Member = 9,
         Removed = 10,
-        Forward = 11
+        Forward = 11,
+        World = 12
     }
 
     internal struct AnimParam
@@ -57,6 +58,14 @@ namespace CrabTogether
     {
         public const int MaxPlayers = 16;
         public const int ChannelControl = 0;
+        internal static Action<RemotePeer,byte[]> OnWorld;
+        internal static Action OnRoomEnded;
+        internal static ulong HostKey { get { return _host.m_SteamID; } }
+        internal static string SceneName { get { return _localScene; } }
+        internal static bool SendWorld(RemotePeer peer, byte[] packet)
+        {
+            return packet.Length<=4096 && SendTo(peer.Id,packet,ChannelControl,Constants.k_nSteamNetworkingSend_Reliable);
+        }
         public const int ChannelState = 1;
 
         public static NetRole Role = NetRole.None;
@@ -296,7 +305,7 @@ namespace CrabTogether
             }
             LobbyId = new CSteamID(r.m_ulSteamIDLobby);
             Role = NetRole.Host;
-            SteamMatchmaking.SetLobbyData(LobbyId, "ct_ver", "6");
+            SteamMatchmaking.SetLobbyData(LobbyId, "ct_ver", "7");
             SteamMatchmaking.SetLobbyData(LobbyId, "ct_name", MyName);
             SteamMatchmaking.SetLobbyData(LobbyId, "ct_host", MyId.m_SteamID.ToString());
             SteamMatchmaking.SetLobbyData(LobbyId, "ct_scene", _localScene);
@@ -356,6 +365,7 @@ namespace CrabTogether
             LobbyId = CSteamID.Nil;
             Role = NetRole.None;
             Status = reason;
+            if (OnRoomEnded!=null) OnRoomEnded();
             Plugin.Log.LogInfo("[Net] " + Status);
         }
 
@@ -397,9 +407,9 @@ namespace CrabTogether
                 return;
             }
             LobbyId = new CSteamID(r.m_ulSteamIDLobby);
-            if (SteamMatchmaking.GetLobbyData(LobbyId,"ct_ver")!="6")
+            if (SteamMatchmaking.GetLobbyData(LobbyId,"ct_ver")!="7")
             {
-                EndSession("房间版本不兼容，请双方更新到 v0.6.0");
+                EndSession("房间版本不兼容，请双方更新到 v0.7.0");
                 return;
             }
             CSteamID owner = SteamMatchmaking.GetLobbyOwner(LobbyId);
@@ -440,7 +450,7 @@ namespace CrabTogether
                 bw.Write(MyName);
                 // 追加场景名，保留旧版 Hello 的名字前缀。
                 bw.Write(_localScene ?? "");
-                bw.Write((byte)6);
+                bw.Write((byte)7);
                 bool sent = SendTo(_host, hello.ToArray(), ChannelControl, HandshakeFlags);
                 Status = (sent ? "正在连接房主" : "握手发送失败，等待重试") + "（第 " + _attempt + " 次）";
                 Plugin.Log.LogInfo("[Net] Hello: " + Status);
@@ -654,6 +664,11 @@ namespace CrabTogether
                 return;
             }
 
+            if (type==MsgType.World)
+            {
+                if (OnWorld!=null) OnWorld(Peers[from.m_SteamID],data);
+                return;
+            }
             if (type==MsgType.Snapshot)
             {
                 if(data.Length<35 || data.Length!=35+9*data[34]) return;
@@ -673,7 +688,7 @@ namespace CrabTogether
                     int off = 1;
                     string name = ReadString(data, ref off);
                     string scene = off < data.Length ? ReadString(data, ref off) : "";
-                    if(off+1!=data.Length || data[off]!=6 || name.Length>128 || scene.Length>256) return;
+                    if(off+1!=data.Length || data[off]!=7 || name.Length>128 || scene.Length>256) return;
                     // 回复 Welcome（含我的名字 / 场景 / 位置）
                     var ms = new MemoryStream();
                     var bw = new BinaryWriter(ms, Encoding.UTF8);
