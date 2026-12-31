@@ -5,7 +5,7 @@ using UnityEngine;
 using H=Host.NetSession;
 using C=Client.NetSession;
 class FakeLobby{
- public static string GetLobbyData(CSteamID l,string key){return "6";}
+ public static string GetLobbyData(CSteamID l,string key){return "7";}
  public static int GetNumLobbyMembers(CSteamID l){return 2;} public static CSteamID GetLobbyMemberByIndex(CSteamID l,int i){return i==0?H.MyId:C.MyId;}
  public static bool SetLobbyData(CSteamID l,string s,string v){return true;}
  public static bool SetLobbyJoinable(CSteamID l,bool b){return true;}
