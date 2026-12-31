@@ -18,6 +18,7 @@ namespace CrabTogether
         private static int _tab = -1;
         private static string _nick="", _ip="", _port=DirectLink.DefaultPort.ToString(), _code="";
         private static Vector2 _rooms;
+        private static Vector2 _players;
 
         public static bool Visible { get { return _visible; } }
 
@@ -171,13 +172,16 @@ namespace CrabTogether
             GUILayout.Label("状态: " + NetSession.Status);
             if(_tab==1) DirectControls(); else SteamControls();
             GUILayout.Space(4f);
-            GUILayout.Label("在线玩家: " + (NetSession.Peers.Count + (NetSession.Role != NetRole.None ? 1 : 0)));
+            GUILayout.Label("在线玩家: " + (NetSession.Peers.Count + (NetSession.Role != NetRole.None ? 1 : 0)) + " / " + NetSession.MaxPlayers);
+            bool scrollPlayers=NetSession.Peers.Count>3;
+            if (scrollPlayers) _players=GUILayout.BeginScrollView(_players,GUILayout.Height(85f));
             foreach (var kv in NetSession.Peers)
             {
                 RemotePeer p = kv.Value;
                 float dist = -1f;
                 Player me = Player.singlePlayer;
-                if (me != null && p.HasSnapshot) dist = Vector3.Distance(me.transform.position, p.Pos);
+                if (me != null && p.HasSnapshot && p.Scene==UnityEngine.SceneManagement.SceneManager.GetActiveScene().name)
+                    dist = Vector3.Distance(me.transform.position, p.Pos);
                 string line = " · " + p.Name;
                 if (!string.IsNullOrEmpty(p.Scene)) line += "  [场景 " + p.Scene + "]";
                 if (dist >= 0f) line += string.Format("  距离 {0:F0}m", dist);
@@ -185,6 +189,7 @@ namespace CrabTogether
                 if (!p.HasSnapshot) line += "  (暂无位置数据)";
                 GUILayout.Label(line);
             }
+            if (scrollPlayers) GUILayout.EndScrollView();
 
             GUILayout.Space(4f);
             GUILayout.Label("聊天");
