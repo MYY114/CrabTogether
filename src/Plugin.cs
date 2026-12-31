@@ -15,7 +15,7 @@ namespace CrabTogether
     {
         public const string PluginGuid = "com.crabtogether.mod";
         public const string PluginName = "CrabTogether";
-        public const string PluginVersion = "0.5.0";
+        public const string PluginVersion = "0.6.0";
 
         internal static ManualLogSource Log;
         internal static Plugin Instance;
