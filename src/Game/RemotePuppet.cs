@@ -29,6 +29,7 @@ namespace CrabTogether
 
         private static readonly Dictionary<ulong, Visual> _visuals = new Dictionary<ulong, Visual>();
         private static Font _font;
+        private static int _lastSpawn = -1;
 
         public static void Tick()
         {
@@ -77,11 +78,20 @@ namespace CrabTogether
 
         private static void UpdatePeer(ulong key, RemotePeer peer, Camera cam, float kPos, float kRot, string localScene)
         {
-            if (!peer.HasSnapshot) return;
-
             Visual v;
+            if (peer.Scene != localScene || !peer.HasSnapshot || Player.singlePlayer == null || Player.singlePlayer.view == null)
+            {
+                if (_visuals.TryGetValue(key,out v) && v.Root!=null && v.Root.activeSelf)
+                {
+                    v.Root.SetActive(false);
+                    v.HasPos=false;
+                }
+                return;
+            }
             if (!_visuals.TryGetValue(key, out v) || v.Root == null)
             {
+                if (_lastSpawn == Time.frameCount) return;
+                _lastSpawn = Time.frameCount;
                 // 场景切换后旧显示对象会随场景销毁，这里重建
                 v = Create(peer);
                 _visuals[key] = v;
@@ -154,9 +164,7 @@ namespace CrabTogether
                 }
             }
 
-            // 不同场景时隐藏
-            bool sameScene = string.IsNullOrEmpty(peer.Scene) || peer.Scene == localScene;
-            if (v.Root.activeSelf != sameScene) v.Root.SetActive(sameScene);
+            if (!v.Root.activeSelf) v.Root.SetActive(true);
         }
 
         private static Visual Create(RemotePeer peer)
