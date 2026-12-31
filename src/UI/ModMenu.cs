@@ -171,6 +171,15 @@ namespace CrabTogether
             }
             GUILayout.Label("状态: " + NetSession.Status);
             if(_tab==1) DirectControls(); else SteamControls();
+            if(NetSession.Role!=NetRole.None)
+            {
+                GUILayout.BeginHorizontal();
+                bool battle=GUILayout.Toggle(WorldSync.Enabled,"共斗与掉落（会影响存档）");
+                bool quest=battle && GUILayout.Toggle(WorldSync.Quests,"合并新任务进度");
+                GUILayout.EndHorizontal();
+                if(battle!=WorldSync.Enabled || quest!=WorldSync.Quests) WorldSync.Configure(battle,quest);
+                GUILayout.Label(WorldSync.Status);
+            }
             GUILayout.Space(4f);
             GUILayout.Label("在线玩家: " + (NetSession.Peers.Count + (NetSession.Role != NetRole.None ? 1 : 0)) + " / " + NetSession.MaxPlayers);
             bool scrollPlayers=NetSession.Peers.Count>3;
