@@ -12,7 +12,7 @@ obj/
 *.tmp
 *.bak
 *.zip
-!dist/CrabTogether-v0.5.0.zip
+!dist/CrabTogether-v*.zip
 tests/generated/
 tests/run-*/
 .env
