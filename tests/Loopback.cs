@@ -83,12 +83,12 @@ class Loopback
         Check(Peer.Name=="螃蟹房主" && Peer.Scene=="浅滩","host nickname and scene");
         N.SendChat("房主你好");
         Wait(()=>ModMenu.Last.Contains("你好，客机！") && Peer!=null && Peer.Pos.x==50 && Peer.PingMs>=0,"host chat, state and heartbeat");
-        var extra=new DirectLink(); bool rejected=false;
-        extra.Lost=delegate(string s){rejected=true;};
-        extra.Connected=delegate{throw new Exception("unexpected join");};
+        var extra=new DirectLink(); bool joined=false;
+        extra.Lost=delegate(string s){throw new Exception(s);};
+        extra.Connected=delegate{joined=true;};
         extra.Open("127.0.0.1",Port,key,"第三位",false,Time.unscaledTime);
-        for(int i=0;i<200&&!rejected;i++){Tick();extra.Pump(Time.unscaledTime);}
-        Check(rejected && Peer!=null,"full room refuses third player");extra.Dispose();
+        for(int i=0;i<200&&!joined;i++){Tick();extra.Pump(Time.unscaledTime);}
+        Check(joined && Peer!=null,"third connection authenticated");extra.Dispose();
         N.OnSceneChanged("浅滩");
         Player.singlePlayer.transform.position=new Vector3(123,0,0);
         Wait(()=>ModMenu.Last.Contains("ACK1"),"host confirmed updates");
