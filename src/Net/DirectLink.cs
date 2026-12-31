@@ -1,5 +1,6 @@
 ﻿using System;
 using System.IO;
+using System.Collections.Generic;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -26,8 +27,14 @@ namespace CrabTogether
         internal int Port { get; private set; }
         internal string Address { get; private set; }
         internal bool Advertise { get; private set; }
-        internal ulong Partner { get { return Host ? 20002UL : 10001UL; } }
-        internal bool Occupied { get { return socket != null; } }
+        internal const ulong HostId = 10001;
+        private ulong nextId = 20002;
+        private readonly Dictionary<ulong,DirectLink> clients = new Dictionary<ulong,DirectLink>();
+        private readonly List<ulong> active = new List<ulong>(16);
+        internal bool Occupied { get { return listener!=null ? clients.Count!=0 : socket!=null; } }
+        internal bool Full { get { return clients.Count>=NetSession.MaxPlayers-1; } }
+        internal Action<ulong,byte[]> ClientMessage;
+        internal Action<ulong,string> ClientLost;
         internal bool AwaitingHello { get; set; }
         internal Action Connected;
         internal Action<byte[]> Message;
@@ -60,7 +67,7 @@ namespace CrabTogether
                 listener = Tcp();
                 listener.ExclusiveAddressUse = true;
                 listener.Bind(new IPEndPoint(IPAddress.Any, port));
-                listener.Listen(4);
+                listener.Listen(32);
                 listener.Blocking = false;
                 Advertise = announce;
                 return;
@@ -102,7 +109,7 @@ namespace CrabTogether
         byte[] Proof(byte direction)
         {
             using (var mac = new HMACSHA256(Encoding.ASCII.GetBytes(Code)))
-                return mac.ComputeHash(Combine(Encoding.ASCII.GetBytes("CrabTogether/5"),new byte[]{direction},challenge,response));
+                return mac.ComputeHash(Combine(Encoding.ASCII.GetBytes("CrabTogether/6"),new byte[]{direction},challenge,response));
         }
 
         static bool Match(byte[] data, int offset, byte[] proof)
@@ -114,6 +121,7 @@ namespace CrabTogether
 
         void Authenticate(byte[] p, float now)
         {
+            if (!Host && p.Length==1 && p[0]==0xce) throw new InvalidDataException("房间已满（16/16）");
             if (!Host && challenge == null && p.Length == 17 && p[0] == 0xc1)
             {
                 challenge = new byte[16];
@@ -156,7 +164,7 @@ namespace CrabTogether
         {
             if (!Ready || p.Length > MaxFrame || queued + 2 + p.Length > tx.Length) return false;
             // When the connection lags, let old positions drain before queuing more.
-            if (p[0] == (byte)MsgType.Snapshot && queued > 8192) return false;
+            if ((p[0] == (byte)MsgType.Snapshot || (p[0]==(byte)MsgType.Forward && p.Length>9 && p[9]==(byte)MsgType.Snapshot)) && queued > 32768) return false;
             Queue(p);
             return true;
         }
@@ -174,7 +182,7 @@ namespace CrabTogether
 
         void Receive(float now)
         {
-            for (int i=0;i<64 && socket != null;i++)
+            for (int i=0;i<192 && socket != null;i++)
             {
                 int need = 2;
                 if (read >= 2)
@@ -201,16 +209,71 @@ namespace CrabTogether
             }
         }
 
+        internal bool HasClient(ulong id)
+        {
+            DirectLink child;
+            return clients.TryGetValue(id,out child) && child.Ready;
+        }
+
+        internal void Joined(ulong id)
+        {
+            DirectLink child;
+            if (clients.TryGetValue(id,out child)) child.AwaitingHello=false;
+        }
+
+        internal bool Route(ulong target, byte[] data)
+        {
+            if (!Host) return target==HostId && Send(data);
+            DirectLink child;
+            return clients.TryGetValue(target,out child) && child.Send(data);
+        }
+
+        internal void Remove(ulong id)
+        {
+            DirectLink child;
+            if (!clients.TryGetValue(id,out child)) return;
+            clients.Remove(id);
+            child.Dispose();
+        }
+
+        void AcceptOne(float now)
+        {
+            Socket next=listener.Accept();
+            if (Full)
+            {
+                try { next.Blocking=false; next.Send(new byte[]{1,0,0xce}); }
+                finally { next.Close(); }
+                return;
+            }
+            ulong id=nextId++;
+            var child=new DirectLink {socket=next, Host=true, Code=this.Code};
+            child.Connected=delegate {};
+            child.Message=delegate(byte[] p) { ClientMessage(id,p); };
+            child.Lost=delegate(string why) { Remove(id); ClientLost(id,why); };
+            try { child.Configure(now); clients.Add(id,child); }
+            catch { child.Dispose(); throw; }
+        }
+
         internal void Pump(float now)
         {
+            if (listener != null)
+            {
+                try
+                {
+                    for(int i=0;i<8 && listener.Poll(0,SelectMode.SelectRead);i++) AcceptOne(now);
+                }
+                catch(SocketException e) { Plugin.Log.LogWarning("[TCP] "+e.SocketErrorCode); }
+                active.Clear();
+                active.AddRange(clients.Keys);
+                foreach (ulong id in active)
+                {
+                    DirectLink child;
+                    if (clients.TryGetValue(id,out child)) child.Pump(now);
+                }
+                return;
+            }
             try
             {
-                if (listener != null && listener.Poll(0,SelectMode.SelectRead))
-                {
-                    Socket next = listener.Accept();
-                    if (socket != null) next.Close();
-                    else { socket=next; Configure(now); }
-                }
                 if (socket == null) return;
                 if ((!Ready || AwaitingHello) && now >= deadline) throw new IOException("连接或验证超时");
                 if (connecting != null)
@@ -244,9 +307,38 @@ namespace CrabTogether
 
         public void Dispose()
         {
-            if (Ready) { try { Flush(); } catch (Exception) {} }
+            foreach (var child in clients.Values) child.Dispose();
+            clients.Clear();
+            if (Ready && socket!=null)
+            {
+                // A close with unread inbound snapshots can reset TCP before the peer sees Bye.
+                // Half-close first, then drain on a worker without blocking Unity's frame loop.
+                try
+                {
+                    Flush();
+                    Socket closing=socket;
+                    closing.Shutdown(SocketShutdown.Send);
+                    System.Threading.ThreadPool.QueueUserWorkItem(delegate
+                    {
+                        try
+                        {
+                            var scratch=new byte[4096];
+                            var clock=System.Diagnostics.Stopwatch.StartNew();
+                            while(clock.ElapsedMilliseconds<1200)
+                            {
+                                if (closing.Poll(50000,SelectMode.SelectRead) && closing.Receive(scratch)==0) break;
+                            }
+                        }
+                        catch(SocketException) {}
+                        finally { closing.Close(); }
+                    });
+                    socket=null;
+                }
+                catch(SocketException) {}
+            }
             Drop();
             if (listener != null) { listener.Close(); listener = null; }
         }
     }
 }
+

@@ -20,7 +20,10 @@ namespace CrabTogether
         Bye = 5,
         Ping = 6,
         Scene = 7,
-        Pong = 8
+        Pong = 8,
+        Member = 9,
+        Removed = 10,
+        Forward = 11
     }
 
     internal struct AnimParam
@@ -48,10 +51,11 @@ namespace CrabTogether
     }
 
     /// <summary>
-    /// 双人会话。Steam 与独立 TCP 直连共用消息处理、角色同步和超时检测。
+    /// 星形拓扑。只有房主能分配身份、更新名单和转发其他玩家的数据。
     /// </summary>
     internal static class NetSession
     {
+        public const int MaxPlayers = 16;
         public const int ChannelControl = 0;
         public const int ChannelState = 1;
 
@@ -86,6 +90,23 @@ namespace CrabTogether
         private static float _nextSteamProbe;
         internal static DirectLink Direct { get; private set; }
         internal static bool LobbyPending { get; private set; }
+        private static int _retries;
+        private static float _retryConnection;
+
+        private static void LostConnection(string why)
+        {
+            bool connected=Peers.ContainsKey(_host.m_SteamID);
+            Peers.Clear();
+            if (Direct!=null && !Direct.Host && (connected || _retries>0) && _retries<3)
+            {
+                Direct.Drop();
+                _connecting=false;
+                _retryConnection=Time.unscaledTime + (++_retries)*1.5f;
+                Status="连接中断，正在重连（"+_retries+"/3）";
+                return;
+            }
+            EndSession(why+"，请重新加入");
+        }
 
         internal static void StartDirect(string ip, int port, string code, string nickname, bool announce)
         {
@@ -99,24 +120,11 @@ namespace CrabTogether
                 Role=link.Host ? NetRole.Host : NetRole.Client;
                 if (link.Advertise) LanRooms.Publish();
                 Status=link.Host ? "房间已创建，等待好友加入" : "正在连接并验证房间码…";
-                link.Connected=delegate
-                {
-                    if (link.Host) { Status="已验证房间码，等待玩家信息"; return; }
-                    BeginHandshake(new CSteamID(link.Partner));
-                };
-                link.Message=delegate(byte[] data)
-                {
-                    HandleMessage(new CSteamID(link.Partner),data);
-                };
-                link.Lost=delegate(string reason)
-                {
-                    if (link.Host)
-                    {
-                        Peers.Clear();
-                        Status=reason+"，等待好友加入";
-                    }
-                    else EndSession(reason+"，请重新加入");
-                };
+                link.ClientMessage=delegate(ulong id, byte[] data) { HandleMessage(new CSteamID(id),data); };
+                link.ClientLost=Disconnected;
+                link.Connected=delegate { BeginHandshake(new CSteamID(DirectLink.HostId)); };
+                link.Message=delegate(byte[] data) { HandleMessage(new CSteamID(DirectLink.HostId),data); };
+                link.Lost=LostConnection;
             }
             catch (Exception e)
             {
@@ -193,6 +201,13 @@ namespace CrabTogether
             LanRooms.Pump(now,Direct);
             if (Direct != null)
             {
+                if (_retryConnection>0)
+                {
+                    if (now<_retryConnection) return;
+                    _retryConnection=0;
+                    try { Direct.Open(Direct.Address,Direct.Port,Direct.Code,Direct.Name,false,now); }
+                    catch (Exception) { LostConnection("无法重新连接"); return; }
+                }
                 Direct.Pump(now);
                 if (Direct == null) return;
             }
@@ -231,6 +246,7 @@ namespace CrabTogether
             List<ulong> dead = null;
             foreach (var kv in Peers)
             {
+                if (Role==NetRole.Client && kv.Key!=_host.m_SteamID) continue;
                 if (now - kv.Value.LastRecvTime > PeerTimeoutSeconds)
                 {
                     if (dead == null) dead = new List<ulong>();
@@ -242,7 +258,8 @@ namespace CrabTogether
                 foreach (ulong id in dead)
                 {
                     Plugin.Log.LogWarning("[Net] 对端超时断开: " + Peers[id].Name + " (" + id + ")");
-                    Disconnected(id, "连接超时");
+                    if (Role==NetRole.Client && Direct!=null) LostConnection("连接超时");
+                    else Disconnected(id, "连接超时");
                 }
             }
         }
@@ -256,7 +273,7 @@ namespace CrabTogether
             if (!IsSteamReady()) { Status = "Steam 未就绪，无法创建房间"; return; }
             if (Role != NetRole.None) Leave();
             _crLobbyCreated = CallResult<LobbyCreated_t>.Create(OnLobbyCreated);
-            SteamAPICall_t h = SteamMatchmaking.CreateLobby(ELobbyType.k_ELobbyTypePublic, 2);
+            SteamAPICall_t h = SteamMatchmaking.CreateLobby(ELobbyType.k_ELobbyTypePublic, MaxPlayers);
             _crLobbyCreated.Set(h);
             LobbyPending = _crLobbyCreated.IsActive();
             Status = "正在创建房间...";
@@ -279,7 +296,7 @@ namespace CrabTogether
             }
             LobbyId = new CSteamID(r.m_ulSteamIDLobby);
             Role = NetRole.Host;
-            SteamMatchmaking.SetLobbyData(LobbyId, "ct_ver", "1");
+            SteamMatchmaking.SetLobbyData(LobbyId, "ct_ver", "6");
             SteamMatchmaking.SetLobbyData(LobbyId, "ct_name", MyName);
             SteamMatchmaking.SetLobbyData(LobbyId, "ct_host", MyId.m_SteamID.ToString());
             SteamMatchmaking.SetLobbyData(LobbyId, "ct_scene", _localScene);
@@ -332,6 +349,8 @@ namespace CrabTogether
                 catch (Exception e) { Plugin.Log.LogWarning("[Net] Leave 异常: " + e.Message); }
             }
             Peers.Clear();
+            _retries=0;
+            _retryConnection=0;
             _connecting = false;
             _host = CSteamID.Nil;
             LobbyId = CSteamID.Nil;
@@ -348,8 +367,12 @@ namespace CrabTogether
             }
             else if (Peers.Remove(id) && Role == NetRole.Host)
             {
-                if (Direct!=null) Direct.Drop();
-                Status = "好友已断开（" + reason + "），等待加入";
+                if (Direct!=null) Direct.Remove(id);
+                byte[] gone=new byte[9];
+                gone[0]=(byte)MsgType.Removed;
+                Buffer.BlockCopy(BitConverter.GetBytes(id),0,gone,1,8);
+                Broadcast(gone,ChannelControl,Constants.k_nSteamNetworkingSend_Reliable);
+                Status = Peers.Count==0 ? "好友已断开（" + reason + "），等待加入" : "房间在线 "+(Peers.Count+1)+"/16";
                 Plugin.Log.LogInfo("[Net] " + Status);
             }
         }
@@ -374,6 +397,11 @@ namespace CrabTogether
                 return;
             }
             LobbyId = new CSteamID(r.m_ulSteamIDLobby);
+            if (SteamMatchmaking.GetLobbyData(LobbyId,"ct_ver")!="6")
+            {
+                EndSession("房间版本不兼容，请双方更新到 v0.6.0");
+                return;
+            }
             CSteamID owner = SteamMatchmaking.GetLobbyOwner(LobbyId);
             if (owner == CSteamID.Nil)
             {
@@ -412,6 +440,7 @@ namespace CrabTogether
                 bw.Write(MyName);
                 // 追加场景名，保留旧版 Hello 的名字前缀。
                 bw.Write(_localScene ?? "");
+                bw.Write((byte)6);
                 bool sent = SendTo(_host, hello.ToArray(), ChannelControl, HandshakeFlags);
                 Status = (sent ? "正在连接房主" : "握手发送失败，等待重试") + "（第 " + _attempt + " 次）";
                 Plugin.Log.LogInfo("[Net] Hello: " + Status);
@@ -447,7 +476,7 @@ namespace CrabTogether
 
         private static bool IsPartner(ulong id)
         {
-            if (Direct!=null) return Direct.Ready && Direct.Partner==id;
+            if (Direct!=null) return Direct.Host ? Direct.HasClient(id) : Direct.Ready && id==DirectLink.HostId;
             if (id == 0 || LobbyId == CSteamID.Nil) return false;
             if (Role == NetRole.Client) return id == _host.m_SteamID;
             if (Role != NetRole.Host || id == MyId.m_SteamID) return false;
@@ -461,7 +490,7 @@ namespace CrabTogether
 
         public static bool SendTo(CSteamID target, byte[] data, int channel, int flags)
         {
-            if (Direct != null) return target.m_SteamID==Direct.Partner && Direct.Send(data);
+            if (Direct != null) return Direct.Route(target.m_SteamID,data);
             try
             {
                 SteamNetworkingIdentity id = default(SteamNetworkingIdentity);
@@ -489,6 +518,11 @@ namespace CrabTogether
 
         public static void Broadcast(byte[] data, int channel, int flags)
         {
+            if (Role==NetRole.Client)
+            {
+                if (Peers.ContainsKey(_host.m_SteamID)) SendTo(_host,data,channel,flags);
+                return;
+            }
             foreach (var kv in Peers)
             {
                 SendTo(kv.Value.Id, data, channel, flags);
@@ -497,10 +531,7 @@ namespace CrabTogether
 
         public static void SendSnapshot(byte[] data)
         {
-            foreach (var kv in Peers)
-            {
-                SendTo(kv.Value.Id, data, ChannelState, Constants.k_nSteamNetworkingSend_UnreliableNoDelay);
-            }
+            Broadcast(data,ChannelState,Constants.k_nSteamNetworkingSend_UnreliableNoDelay);
         }
 
         private static void ReceiveAll()
@@ -549,11 +580,72 @@ namespace CrabTogether
             return peer;
         }
 
+        private static void Introduce(RemotePeer player, CSteamID to)
+        {
+            using(var ms=new MemoryStream())
+            using(var writer=new BinaryWriter(ms,Encoding.UTF8))
+            {
+                writer.Write((byte)MsgType.Member);
+                writer.Write(player.Id.m_SteamID);
+                writer.Write(player.Name);
+                writer.Write(player.Scene);
+                SendTo(to,ms.ToArray(),ChannelControl,Constants.k_nSteamNetworkingSend_Reliable);
+            }
+        }
+
+        private static void Relay(CSteamID sender, byte[] data)
+        {
+            if (Peers.Count<2 || data.Length>4087) return;
+            bool snapshot=data[0]==(byte)MsgType.Snapshot;
+            var frame=new byte[data.Length+9];
+            frame[0]=(byte)MsgType.Forward;
+            Buffer.BlockCopy(BitConverter.GetBytes(sender.m_SteamID),0,frame,1,8);
+            Buffer.BlockCopy(data,0,frame,9,data.Length);
+            foreach(var item in Peers)
+            {
+                if(item.Key==sender.m_SteamID) continue;
+                if(snapshot && item.Value.Scene!=Peers[sender.m_SteamID].Scene) continue;
+                SendTo(item.Value.Id,frame,snapshot ? ChannelState : ChannelControl,
+                    snapshot ? Constants.k_nSteamNetworkingSend_UnreliableNoDelay : Constants.k_nSteamNetworkingSend_Reliable);
+            }
+        }
+
+        private static bool Shared(MsgType t)
+        {
+            return t==MsgType.Scene || t==MsgType.Chat || t==MsgType.Snapshot;
+        }
+
         private static void HandleMessage(CSteamID from, byte[] data)
         {
-            if (Role == NetRole.None || data == null || data.Length == 0) return;
+            if (Role == NetRole.None || data == null || data.Length == 0 || data.Length>4096) return;
             MsgType type = (MsgType)data[0];
             float now = Time.unscaledTime;
+            if (Role==NetRole.Client && from!=_host) return;
+            if (type==MsgType.Forward || type==MsgType.Member || type==MsgType.Removed)
+            {
+                if (Role!=NetRole.Client || !Peers.ContainsKey(_host.m_SteamID) || data.Length<9) return;
+                ulong id=BitConverter.ToUInt64(data,1);
+                if (id<10000 || id==_host.m_SteamID) return;
+                if (type==MsgType.Removed) { Peers.Remove(id); return; }
+                if (type==MsgType.Member)
+                {
+                    if (!Peers.ContainsKey(id) && Peers.Count>=MaxPlayers-1) return;
+                    int pos=9;
+                    string nickname=ReadString(data,ref pos);
+                    string area=ReadString(data,ref pos);
+                    RemotePeer member=GetOrCreatePeer(new CSteamID(id));
+                    member.Name=nickname;
+                    if(member.Scene!=area) member.HasSnapshot=false;
+                    member.Scene=area;
+                    return;
+                }
+                if(data.Length<10 || !Peers.ContainsKey(id) || !Shared((MsgType)data[9])) return;
+                from=new CSteamID(id);
+                type=(MsgType)data[9];
+                byte[] inner=new byte[data.Length-9];
+                Buffer.BlockCopy(data,9,inner,0,inner.Length);
+                data=inner;
+            }
             // 丢弃未完成握手的快照及断线后晚到的消息，防止已删除的玩家重新出现。
             if (type != MsgType.Hello && type != MsgType.Welcome && !Peers.ContainsKey(from.m_SteamID))
             {
@@ -562,14 +654,26 @@ namespace CrabTogether
                 return;
             }
 
+            if (type==MsgType.Snapshot)
+            {
+                if(data.Length<35 || data.Length!=35+9*data[34]) return;
+                for (int i=1;i<33;i+=4)
+                {
+                    float value=BitConverter.ToSingle(data,i);
+                    if(float.IsNaN(value) || Math.Abs(value)>10000000f) return;
+                }
+            }
+            if(Role==NetRole.Host && Shared(type)) Relay(from,data);
             switch (type)
             {
                 case MsgType.Hello:
                 {
                     if (Role != NetRole.Host || !IsPartner(from.m_SteamID)) return;
+                    if (!Peers.ContainsKey(from.m_SteamID) && Peers.Count>=MaxPlayers-1) return;
                     int off = 1;
                     string name = ReadString(data, ref off);
                     string scene = off < data.Length ? ReadString(data, ref off) : "";
+                    if(off+1!=data.Length || data[off]!=6 || name.Length>128 || scene.Length>256) return;
                     // 回复 Welcome（含我的名字 / 场景 / 位置）
                     var ms = new MemoryStream();
                     var bw = new BinaryWriter(ms, Encoding.UTF8);
@@ -586,12 +690,18 @@ namespace CrabTogether
                         return;
                     }
                     RemotePeer peer = GetOrCreatePeer(from);
-                    if (Direct != null) Direct.AwaitingHello=false;
+                    if (Direct != null) Direct.Joined(from.m_SteamID);
                     peer.LastRecvTime = now;
                     peer.Name = name;
                     peer.Scene = scene;
                     Plugin.Log.LogInfo("[Net] Hello from " + name + " scene=" + scene);
-                    Status = "有好友已连接";
+                    foreach (var item in Peers)
+                    {
+                        if (item.Key==from.m_SteamID) continue;
+                        Introduce(item.Value,from);
+                        Introduce(peer,item.Value.Id);
+                    }
+                    Status = "房间在线 "+(Peers.Count+1)+"/16";
                     break;
                 }
                 case MsgType.Welcome:
@@ -602,6 +712,7 @@ namespace CrabTogether
                     string scene = ReadString(data, ref off);
                     if (off + 12 > data.Length) return;
                     _connecting = false;
+                    _retries=0;
                     RemotePeer peer = GetOrCreatePeer(from);
                     peer.LastRecvTime = now;
                     peer.Name = name;
@@ -680,7 +791,9 @@ namespace CrabTogether
                     RemotePeer peer;
                     if (Peers.TryGetValue(from.m_SteamID, out peer))
                     {
-                        peer.Scene = ReadString(data, 1);
+                        string nextScene=ReadString(data, 1);
+                        if (nextScene!=peer.Scene) peer.HasSnapshot=false;
+                        peer.Scene = nextScene;
                         peer.LastRecvTime = now;
                         Plugin.Log.LogInfo("[Net] 对端 " + peer.Name + " 切到场景: " + peer.Scene);
                     }

@@ -11,8 +11,8 @@ namespace CrabTogether
     internal static class LanRooms
     {
         const int Port = 28767;
-        const string Query = "CrabTogether/5/FIND";
-        const string Reply = "CT5/ROOM/";
+        const string Query = "CrabTogether/6/FIND";
+        const string Reply = "CT6/ROOM/";
         static Socket host, search;
         static float until, next, lastReply;
         static readonly byte[] buf = new byte[128];
@@ -130,7 +130,7 @@ namespace CrabTogether
                     string text=Encoding.ASCII.GetString(buf,0,size);
                     if (host!=null)
                     {
-                        if (text==Query && link!=null && !link.Occupied && now-lastReply>=0.1f)
+                        if (text==Query && link!=null && !link.Full && now-lastReply>=0.04f)
                         {
                             Send(host,Reply+link.Port,remote);
                             lastReply=now;
@@ -157,3 +157,4 @@ namespace CrabTogether
         }
     }
 }
+
