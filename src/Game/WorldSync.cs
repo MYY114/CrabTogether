@@ -43,6 +43,7 @@ namespace CrabTogether
         static readonly List<ulong> expired=new List<ulong>();
         static readonly Queue<KeyValuePair<RemotePeer,byte[]>> inbox=new Queue<KeyValuePair<RemotePeer,byte[]>>();
         static RemotePeer server;
+        static Player boundPlayer;
         static bool applying;
         static bool Active { get { return Enabled && save!=null && scene==NetSession.SceneName && NetSession.Role!=NetRole.None && Player.singlePlayer!=null; } }
         static bool Linked { get { return Active && (Hosting ? links.Count>0 : server!=null && epoch!=0 && Now-hostSeen<5f); } }
@@ -86,7 +87,7 @@ namespace CrabTogether
         static void ResetWorld()
         {
             ClearEnemies();
-            inbox.Clear();links.Clear();server=null;
+            boundPlayer=null;inbox.Clear();links.Clear();server=null;
             scene=""; epoch=zone=0;cookie=NewKey();serial=0;
             nextScan=nextHello=nextState=nextFull=0;hostSeen=-100;
         }
@@ -127,8 +128,12 @@ namespace CrabTogether
             var data=CrabFile.current.progressData;
             if(save!=null && (save!=data || cycle!=data.newGamePlus))
             {Configure(false,false);Status="存档已切换，请重新选择共斗";return;}
+            // Same-map respawn can replace the player and enemies within one frame.
+            // Renew the client cookie to reject messages intended for the old objects.
+            if(!Hosting && scene!="" && !ReferenceEquals(boundPlayer,Player.singlePlayer))ResetWorld();
             if(scene=="")
             {
+                boundPlayer=Player.singlePlayer;
                 save=data; cycle=data.newGamePlus; scene=current;
                 zone=Id(scene+"|"+cycle);cookie=NewKey();epoch=Hosting?NewKey():0;
                 if(Quests && flags.Count==0) MapProgress();
@@ -168,7 +173,7 @@ namespace CrabTogether
             }
             if(Hosting && links.Count>0 && Now>=nextState)
             {
-                nextState=Now+0.125f;
+                nextState=Now+0.0625f;
                 bool full=Now>=nextFull;
                 if(full) nextFull=Now+2.5f;
                 PublishEnemies(full);

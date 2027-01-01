@@ -124,7 +124,7 @@ namespace CrabTogether
                 if(!e.gameObject.activeInHierarchy || e.enemyStats==null)continue;
                 var bits=Bits(e);
                 bool moving=e.aggro && ((e.transform.position-m.Position).sqrMagnitude>0.01f ||
-                    Math.Abs(Mathf.DeltaAngle(e.transform.eulerAngles.y,m.Yaw))>3f || Now-m.LastState>0.55f);
+                    Math.Abs(Mathf.DeltaAngle(e.transform.eulerAngles.y,m.Yaw))>3f || Now-m.LastState>(e.isBoss?0.2f:0.55f));
                 if(!full && !moving && e.health==m.LastHealth && bits==m.LastFlags && Math.Abs(e.GetCurrentPoise()-m.LastPoise)<0.5f)continue;
                 m.Position=e.transform.position;m.Yaw=e.transform.eulerAngles.y;m.LastState=Now;
                 m.LastHealth=e.health;m.LastPoise=e.GetCurrentPoise();m.LastFlags=bits;
@@ -173,26 +173,43 @@ namespace CrabTogether
                 Restore(m);
                 if(Math.Abs(e.health-hp)>0.001f)e.SetHealth(Math.Min(hp,e.startingHealth));
                 if(poise>=0 && e.GetMaxPoise()>0 && Math.Abs(e.GetCurrentPoise()-poise)>0.05f)e.SetPoise(poise);
-                if((bits&1)!=0 && !e.aggro && Nearby(e,Player.singlePlayer.transform.position,80))e.Aggro();
-                if((bits&1)!=0 && Finite(yaw) && Math.Abs(yaw)<=360 && Nearby(e,pos,35))
+                var player=Player.singlePlayer;
+                if((bits&1)==0 || player==null || !Finite(yaw) || Math.Abs(yaw)>360 ||
+                   !Finite(pos.x) || !Finite(pos.y) || !Finite(pos.z))continue;
+                if(!e.aggro && Nearby(e,player.transform.position,80))e.Aggro();
+                if(CanFollow(e,pos,player.transform.position))
                 {m.Position=pos;m.Yaw=yaw;m.MotionTime=Now;m.Moving=true;}
             }
         }
-        // Keep local AI running. Avoid moving scripted/kinematic bodies, distant copies or stale snapshots.
+        // Only correct a boss when the local copy and host target are both near the player.
+        static bool CanFollow(Enemy e,Vector3 target,Vector3 player)
+        {
+            if(!e.isBoss)return Nearby(e,player,90) && Nearby(e,target,35);
+            return Nearby(e,player,120) && (target-player).sqrMagnitude<=120*120 && Nearby(e,target,160);
+        }
         static void FollowEnemies()
         {
             float dt=Time.deltaTime;
-            if(dt<=0)return;
+            var player=Player.singlePlayer;
+            if(dt<=0 || player==null || player.dead || player.inCutscene)return;
             foreach(var m in mobs.Values)
             {
                 Enemy e=m.Target;
                 if(!m.Moving || m.Dead || Now-m.MotionTime>0.65f || e==null || e.dead || !e.aggro ||
                    !e.gameObject.activeInHierarchy || e.rb==null || e.rb.isKinematic ||
-                   !Nearby(e,Player.singlePlayer.transform.position,90) || !Nearby(e,m.Position,35))continue;
+                   !CanFollow(e,m.Position,player.transform.position))continue;
                 var t=e.transform;
-                float step=Math.Min(1f,dt*14f);
+                // Cancel a divergent local charge, then return to normal interpolation.
+                if(e.isBoss && (m.Position-t.position).sqrMagnitude>12*12)
+                {
+                    e.rb.velocity=Vector3.zero;
+                    t.position=m.Position;
+                    var facing=t.eulerAngles;facing.y=m.Yaw;t.eulerAngles=facing;
+                    continue;
+                }
+                float step=Math.Min(1f,dt*(e.isBoss?24f:14f));
                 if((m.Position-t.position).sqrMagnitude>0.0025f)
-                    t.position=Vector3.MoveTowards(t.position,Vector3.Lerp(t.position,m.Position,step),Math.Min(1f,dt*20f));
+                    t.position=Vector3.MoveTowards(t.position,Vector3.Lerp(t.position,m.Position,step),Math.Min(1f,dt*(e.isBoss?55f:20f)));
                 var angles=t.eulerAngles;
                 angles.y=Mathf.LerpAngle(angles.y,m.Yaw,step);
                 t.eulerAngles=angles;

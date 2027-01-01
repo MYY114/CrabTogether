@@ -95,6 +95,15 @@ public class CombatTest
             if(index==0){boss.transform.position=new Vector3(3,0,0);boss.transform.eulerAngles=new Vector3(0,90,0);}
             Wait(()=>Math.Abs(boss.transform.position.x-3)<0.1f && Math.Abs(boss.transform.eulerAngles.y-90)<3,"boss movement and heading");
             Barrier("movement");
+            if(index!=0){boss.transform.position=new Vector3(67,0,0);boss.rb.isKinematic=true;}
+            Settle(400);
+            if(index!=0){Check(boss.transform.position.x==67,"scripted body left alone");boss.rb.isKinematic=false;}
+            Wait(()=>Math.Abs(boss.transform.position.x-3)<0.1f,"64 unit boss correction");
+            Barrier("corrected");
+            if(index==1)Player.singlePlayer=new Player();
+            Settle(500);
+            Wait(()=>WorldSync.Status.Contains(index==0?"接入 "+(nodes-1)+" 名":"匹配 4 个"),"same map rebind");
+            Barrier("rebound");
             if(index==0)boss.Hit(60);
             Wait(()=>boss.health==40,"boss HP");
             Barrier("phase1");

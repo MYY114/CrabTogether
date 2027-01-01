@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -181,18 +181,10 @@ namespace CrabTogether
                 if (sp != null && sp.view != null)
                 {
                     GameObject src = sp.view.gameObject;
-                    // 先把源物体临时停用，这样 Instantiate 出来的克隆体不会执行任何 Awake/OnEnable；
-                    // 同一帧内马上恢复，玩家无感
-                    bool srcWasActive = src.activeSelf;
-                    if (srcWasActive) src.SetActive(false);
-                    try
-                    {
-                        model = UnityEngine.Object.Instantiate(src, root.transform, false);
-                    }
-                    finally
-                    {
-                        if (srcWasActive) src.SetActive(true);
-                    }
+                    // 在停用的父物体下克隆，避免重生期间切换本地角色的启用状态。
+                    root.SetActive(false);
+                    model = UnityEngine.Object.Instantiate(src, root.transform, false);
+                    model.SetActive(false);
                     model.name = "Model";
                     model.transform.localPosition = Vector3.zero;
                     model.transform.localRotation = Quaternion.identity;

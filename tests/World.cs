@@ -33,6 +33,7 @@ public class Player
  : Entity
 #endif
 {
+ public bool inCutscene;
  public static Player singlePlayer=new Player();
  public Transform transform=new Transform();public Vector3 velocity=new Vector3(3,4,0);
  public View view=new View();public Ground groundDetector=new Ground();

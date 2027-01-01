@@ -409,7 +409,7 @@ namespace CrabTogether
             LobbyId = new CSteamID(r.m_ulSteamIDLobby);
             if (SteamMatchmaking.GetLobbyData(LobbyId,"ct_ver")!="7")
             {
-                EndSession("房间版本不兼容，请双方更新到 v0.7.0");
+                EndSession("房间版本不兼容，请双方更新到 v0.7.1");
                 return;
             }
             CSteamID owner = SteamMatchmaking.GetLobbyOwner(LobbyId);

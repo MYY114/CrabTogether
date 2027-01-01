@@ -12,7 +12,7 @@ namespace UnityEngine
         public static float DeltaAngle(float a,float b){return (b-a+540f)%360f-180f;}
         public static float LerpAngle(float a,float b,float t){return a+DeltaAngle(a,b)*t;}
     }
-    public class Rigidbody{public bool isKinematic=false;}
+    public class Rigidbody{public bool isKinematic=false;public Vector3 velocity;}
     public class GameObject
     {
         public Transform transform=new Transform();
