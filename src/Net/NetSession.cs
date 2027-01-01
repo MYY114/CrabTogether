@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
@@ -47,6 +47,7 @@ namespace CrabTogether
         public float Yaw;
         public float Speed;
         public bool OnGround;
+        internal byte[] Pose; internal int PoseStart;
         public bool HasSnapshot;
         internal byte Life; // 0 loading, 1 alive, 2 spectating, 3 respawning
         internal float LifeTime, HealthRatio, ViewFov;
@@ -74,7 +75,7 @@ namespace CrabTogether
 
         public static NetRole Role = NetRole.None;
         public static CSteamID LobbyId = CSteamID.Nil;
-        public static string Status = "未联机（按 F8 打开联机面板）";
+        public static string Status = "未联机";
         public static readonly Dictionary<ulong, RemotePeer> Peers = new Dictionary<ulong, RemotePeer>();
 
         public const float PeerTimeoutSeconds = 8f;
@@ -309,7 +310,7 @@ namespace CrabTogether
             }
             LobbyId = new CSteamID(r.m_ulSteamIDLobby);
             Role = NetRole.Host;
-            SteamMatchmaking.SetLobbyData(LobbyId, "ct_ver", "8");
+            SteamMatchmaking.SetLobbyData(LobbyId, "ct_ver", "9");
             SteamMatchmaking.SetLobbyData(LobbyId, "ct_name", MyName);
             SteamMatchmaking.SetLobbyData(LobbyId, "ct_host", MyId.m_SteamID.ToString());
             SteamMatchmaking.SetLobbyData(LobbyId, "ct_scene", _localScene);
@@ -373,6 +374,17 @@ namespace CrabTogether
             Plugin.Log.LogInfo("[Net] " + Status);
         }
 
+        // The host removes exactly the selected connection. A reliable Bye prevents
+        // direct clients from treating a kick as a network outage and retrying.
+        internal static bool Kick(RemotePeer selected)
+        {
+            RemotePeer live;
+            if(Role!=NetRole.Host || selected==null || !Peers.TryGetValue(selected.Id.m_SteamID,out live)
+                || !ReferenceEquals(selected,live))return false;
+            SendTo(live.Id,new byte[]{(byte)MsgType.Bye,1},ChannelControl,Constants.k_nSteamNetworkingSend_Reliable);
+            Disconnected(live.Id.m_SteamID,"已移出房间");
+            return true;
+        }
         private static void Disconnected(ulong id, string reason)
         {
             if (Role == NetRole.Client && id == _host.m_SteamID)
@@ -411,9 +423,9 @@ namespace CrabTogether
                 return;
             }
             LobbyId = new CSteamID(r.m_ulSteamIDLobby);
-            if (SteamMatchmaking.GetLobbyData(LobbyId,"ct_ver")!="8")
+            if (SteamMatchmaking.GetLobbyData(LobbyId,"ct_ver")!="9")
             {
-                EndSession("房间版本不兼容，请双方更新到 v0.8.0");
+                EndSession("房间版本不兼容，请双方使用同一版本的模组");
                 return;
             }
             CSteamID owner = SteamMatchmaking.GetLobbyOwner(LobbyId);
@@ -454,7 +466,7 @@ namespace CrabTogether
                 bw.Write(MyName);
                 // 追加场景名，保留旧版 Hello 的名字前缀。
                 bw.Write(_localScene ?? "");
-                bw.Write((byte)8);
+                bw.Write((byte)9);
                 bool sent = SendTo(_host, hello.ToArray(), ChannelControl, HandshakeFlags);
                 Status = (sent ? "正在连接房主" : "握手发送失败，等待重试") + "（第 " + _attempt + " 次）";
                 Plugin.Log.LogInfo("[Net] Hello: " + Status);
@@ -677,8 +689,9 @@ namespace CrabTogether
             {
                 if(data.Length<35)return;
                 int end=35+9*data[34];
-                if(data.Length!=end && data.Length!=end+32)return;
-                for(int i=end;i<data.Length;i+=4)
+                if(data.Length!=end && data.Length!=end+32 &&
+                   (data.Length<end+34 || data[end+33]>12 || data.Length!=end+34+9*data[end+33]))return;
+                for(int i=end;i<Math.Min(data.Length,end+32);i+=4)
                 {
                     float value=BitConverter.ToSingle(data,i);
                     if(float.IsNaN(value) || Math.Abs(value)>10000000f)return;
@@ -707,7 +720,7 @@ namespace CrabTogether
                     int off = 1;
                     string name = ReadString(data, ref off);
                     string scene = off < data.Length ? ReadString(data, ref off) : "";
-                    if(off+1!=data.Length || data[off]!=8 || name.Length>128 || scene.Length>256) return;
+                    if(off+1!=data.Length || data[off]!=9 || name.Length>128 || scene.Length>256) return;
                     // 回复 Welcome（含我的名字 / 场景 / 位置）
                     var ms = new MemoryStream();
                     var bw = new BinaryWriter(ms, Encoding.UTF8);
@@ -774,7 +787,8 @@ namespace CrabTogether
                     peer.LastSnapshotTime = now;
                     int view=35+9*data[34];
                     peer.ViewFov=0;
-                    if(data.Length==view+32)
+                    peer.Pose=data.Length>=view+34?data:null; peer.PoseStart=view+32;
+                    if(data.Length>=view+32)
                     {
                         peer.ViewPos=new Vector3(BitConverter.ToSingle(data,view),BitConverter.ToSingle(data,view+4),BitConverter.ToSingle(data,view+8));
                         peer.ViewAngles=new Vector3(BitConverter.ToSingle(data,view+12),BitConverter.ToSingle(data,view+16),BitConverter.ToSingle(data,view+20));
@@ -857,7 +871,7 @@ namespace CrabTogether
                     if (Peers.TryGetValue(from.m_SteamID, out peer))
                     {
                         Plugin.Log.LogInfo("[Net] 对端离开: " + peer.Name);
-                        Disconnected(from.m_SteamID, "对方已离开");
+                        Disconnected(from.m_SteamID, Role==NetRole.Client && data.Length==2 && data[1]==1 ? "房主已将你移出房间" : "对方已离开");
                     }
                     break;
                 }

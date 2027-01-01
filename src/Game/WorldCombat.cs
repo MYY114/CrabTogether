@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -9,7 +9,12 @@ namespace CrabTogether
 {
     internal static partial class WorldSync
     {
-        sealed class Mob
+        static partial void PublishBoss();
+        static partial void ReadBoss(BinaryReader r,byte[] bytes);
+        static partial void ReleaseBoss(Mob m);
+        static partial void InstallMirror();
+        static partial void DamageFocus(Mob m,RemotePeer p);
+        sealed partial class Mob
         {
             internal Enemy Target;
             internal ulong Key;
@@ -66,7 +71,7 @@ namespace CrabTogether
         }
         static void ClearEnemies()
         {
-            foreach(var m in mobs.Values)Restore(m);
+            foreach(var m in mobs.Values){ReleaseBoss(m);Restore(m);}
             mobs.Clear();tracked.Clear();ambiguous.Clear();matched.Clear();rewards.Clear();changed.Clear();
             nextLife=0;
         }
@@ -87,10 +92,10 @@ namespace CrabTogether
                 }
                 if(!Hosting && matched.Contains(m.Key) && Now-m.LastState>7f)
                 {
-                    matched.Remove(m.Key);Restore(m);
+                    matched.Remove(m.Key);ReleaseBoss(m);Restore(m);
                 }
             }
-            foreach(var m in stale){mobs.Remove(m.Key);tracked.Remove(m.Target);matched.Remove(m.Key);}
+            foreach(var m in stale){ReleaseBoss(m);mobs.Remove(m.Key);tracked.Remove(m.Target);matched.Remove(m.Key);}
             if(Enemy.allEnemies==null)return;
             foreach(var e in Enemy.allEnemies)
             {
@@ -102,10 +107,10 @@ namespace CrabTogether
                 {
                     if(prior.Target!=null && !prior.Target.dead)
                     {
-                        ambiguous.Add(k);tracked.Remove(prior.Target);mobs.Remove(k);matched.Remove(k);
+                        ReleaseBoss(prior);ambiguous.Add(k);tracked.Remove(prior.Target);mobs.Remove(k);matched.Remove(k);
                         continue;
                     }
-                    tracked.Remove(prior.Target);
+                    ReleaseBoss(prior);tracked.Remove(prior.Target);
                 }
                 var mob=new Mob{Key=k,Target=e,Life=Hosting ? ++nextLife : 0,Dead=e.dead};
                 mobs[k]=mob;tracked[e]=mob;
@@ -128,7 +133,7 @@ namespace CrabTogether
                 }
                 if(!e.gameObject.activeInHierarchy || e.enemyStats==null)continue;
                 var bits=Bits(e);
-                bool moving=e.aggro && ((e.transform.position-m.Position).sqrMagnitude>0.01f ||
+                bool moving=e.aggro && (e.isBoss || (e.transform.position-m.Position).sqrMagnitude>0.01f ||
                     Math.Abs(Mathf.DeltaAngle(e.transform.eulerAngles.y,m.Yaw))>3f || Now-m.LastState>(e.isBoss?0.2f:0.55f));
                 if(!full && !moving && e.health==m.LastHealth && bits==m.LastFlags && Math.Abs(e.GetCurrentPoise()-m.LastPoise)<0.5f)continue;
                 m.Position=e.transform.position;m.Yaw=e.transform.eulerAngles.y;m.LastState=Now;
@@ -164,11 +169,11 @@ namespace CrabTogether
                 Mob m;
                 if(!mobs.TryGetValue(key,out m) || m.Target==null || !Finite(hp) || !Finite(poise) || life==0 || life<m.Life)continue;
                 Enemy e=m.Target;
-                if(life!=m.Life){m.Life=life;m.RemoteKill=false;m.Clips=-1;m.Dead=false;m.Phase=0;}
+                if(life!=m.Life){ReleaseBoss(m);m.Life=life;m.RemoteKill=false;m.Clips=-1;m.Dead=false;m.Phase=0;}
                 matched.Add(key);m.LastState=Now;m.Moving=false;
                 if((bits&4)!=0)
                 {
-                    m.Dead=true;
+                    ReleaseBoss(m);m.Dead=true;
                     // A historical kill is not a fresh reward. Hide the local copy only for this room.
                     if(!e.dead && !m.Hidden && e.gameObject.activeSelf)
                     {m.Hidden=true;e.gameObject.SetActive(false);}
@@ -280,7 +285,7 @@ namespace CrabTogether
             Mob m;
             if(!mobs.TryGetValue(id,out m) || !matched.Contains(id) || m.Life!=life || m.Dead ||
                m.Target==null || !m.Target.isBoss || m.Target.dead || phase<=m.Phase)return;
-            m.Phase=phase;
+            ReleaseBoss(m);m.Phase=phase;
             applying=true;
             try { m.Target.TakeDamage(m.Target.health+1f); }
             finally { applying=false; }
@@ -305,6 +310,7 @@ namespace CrabTogether
             if(e.dead || e.isAlly || !e.gameObject.activeInHierarchy || !Nearby(e,p.Pos,engage?45:100))return;
             if(!e.aggro)e.Aggro();
             if(engage || damage<=0 || e.isInvincible || e.health<=0)return;
+            DamageFocus(m,p);
             e.TakeDamage(Math.Min(e.health,damage));
             m.LastHealth=-1;
         }
@@ -338,7 +344,7 @@ namespace CrabTogether
             if(!mobs.TryGetValue(id,out m) || !matched.Contains(id) || m.Life!=life || m.Dead ||
                m.Target==null || m.Target.dead || !m.Target.gameObject.activeInHierarchy)return;
             var e=m.Target;
-            m.Dead=true;m.RemoteKill=true;m.Clips=clips>=0 && clips<=1000000?clips:0;
+            m.Dead=true;ReleaseBoss(m);m.RemoteKill=true;m.Clips=clips>=0 && clips<=1000000?clips:0;
             RememberLoot(m);
             applying=true;
             try

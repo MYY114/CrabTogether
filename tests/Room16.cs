@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Net.Sockets;
 using System.Reflection;
@@ -42,6 +42,11 @@ public sealed class Seat : MarshalByRefObject
     public bool HasScene(string name,string scene)
     {
         foreach(var p in N.Peers.Values)if(p.Name==name)return p.Scene==scene;
+        return false;
+    }
+    public bool Kick(string name)
+    {
+        foreach(var p in N.Peers.Values)if(p.Name==name)return N.Kick(p);
         return false;
     }
     public int Count(){return N.Peers.Count;}
@@ -117,6 +122,10 @@ class Room16
             Pump(110);All(16,"Automatic reconnect restores all 240 peer views");
             seats[15].Leave();Pump(32);All(15,"Voluntary leave frees seat");
             seats[15].Open(15,key,now);Pump(50);All(16,"Live rejoin");
+            Check(!seats[2].Kick("Crab15"),"client cannot remove player");
+            Check(seats[0].Kick("Crab15"),"host kicked selected player");
+            Pump(120);All(15,"remaining players stay connected");
+            Check(seats[15].Count()==0 && seats[15].Status().Contains("移出"),"kick does not auto-reconnect");
             seats[0].Leave();Pump(30);
             for(int i=1;i<16;i++)if(seats[i].Count()!=0 || seats[i].Status().Contains("重连"))throw new Exception("quit seat "+i);
             Check(true,"Host shutdown ends room cleanly");

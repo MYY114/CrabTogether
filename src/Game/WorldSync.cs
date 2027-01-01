@@ -10,7 +10,7 @@ namespace CrabTogether
     // Reliable control channel. No world packets are accepted through player relays.
     internal static partial class WorldSync
     {
-        enum Op : byte { Ready=1, Ack, State, Hit, Kill, Loot, Progress, Stop, Engage, Phase }
+        enum Op : byte { Ready=1, Ack, State, Hit, Kill, Loot, Progress, Stop, Engage, Phase, BossMotion }
         sealed class Link
         {
             internal RemotePeer Peer;
@@ -56,7 +56,7 @@ namespace CrabTogether
         {
             try
             {
-                InstallPatches();
+                InstallPatches();InstallMirror();
                 NetSession.OnWorld=Enqueue;
                 NetSession.OnRoomEnded=delegate {Configure(false,false);};
                 installed=true;
@@ -176,7 +176,7 @@ namespace CrabTogether
                 nextState=Now+0.0625f;
                 bool full=Now>=nextFull;
                 if(full) nextFull=Now+2.5f;
-                PublishEnemies(full);
+                PublishEnemies(full);PublishBoss();
             }
             if(!Hosting && Linked)FollowEnemies();
             if(Quests && Now>=nextProgress){nextProgress=Now+0.5f;TrackProgress();}
@@ -257,6 +257,7 @@ namespace CrabTogether
                 {
                     case Op.Stop: ResetWorld();break;
                     case Op.State: ReadStates(r);break;
+                    case Op.BossMotion: ReadBoss(r,bytes);break;
                     case Op.Kill: ApplyKill(r);break;
                     case Op.Phase: ApplyPhase(r);break;
                     case Op.Loot: ApplyLoot(r);break;

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -18,6 +18,13 @@ namespace CrabTogether
             public GameObject Model;
             public TextMesh Label;
             public Animator Anim;
+            public MeshRenderer Weapon;
+            public MeshFilter Mesh;
+            public Material[] Materials;
+            public Mesh[] Forks;
+            public RuntimeAnimatorController Standard;
+            public int LastFork=-1;
+            public byte[] Frame;
             public HashSet<int> ValidHashes;
             public Vector3 DisplayPos;
             public bool HasPos;
@@ -31,6 +38,11 @@ namespace CrabTogether
         private static Font _font;
         private static int _lastSpawn = -1;
 
+        internal static bool IsReplica(Animator anim)
+        {
+            foreach(var v in _visuals.Values)if(v.Anim==anim)return true;
+            return false;
+        }
         public static void Tick()
         {
             RemotePeer fake = SelfTest.Peer;
@@ -165,6 +177,26 @@ namespace CrabTogether
             }
 
             if (!v.Root.activeSelf) v.Root.SetActive(true);
+            if(!v.PendingActivate && peer.Pose!=null && peer.Pose!=v.Frame)
+            {
+                v.Frame=peer.Pose;
+                int slot=v.Frame[peer.PoseStart];
+                if(v.Weapon!=null)
+                {
+                    if(slot!=v.LastFork && slot>0)
+                    {
+                        if(v.Mesh!=null && v.Forks!=null && slot<=v.Forks.Length)v.Mesh.sharedMesh=v.Forks[slot-1];
+                        if(v.Materials!=null && slot<=v.Materials.Length)v.Weapon.sharedMaterial=v.Materials[slot-1];
+                        if(v.Anim!=null && v.Standard!=null && v.Anim.runtimeAnimatorController!=v.Standard)
+                            v.Anim.runtimeAnimatorController=v.Standard;
+                    }
+                    if(slot>0 && !v.Weapon.gameObject.activeSelf)v.Weapon.gameObject.SetActive(true);
+                    v.Weapon.enabled=slot>0;
+                }
+                if(slot!=v.LastFork)Plugin.Log.LogInfo("[Puppet] fork="+slot+" linked="+(v.Weapon!=null)+" layers="+v.Frame[peer.PoseStart+1]);
+                v.LastFork=slot;
+                PoseSync.Play(v.Anim,v.Frame,peer.PoseStart+1);
+            }
         }
 
         private static Visual Create(RemotePeer peer)
@@ -172,6 +204,7 @@ namespace CrabTogether
             GameObject root = new GameObject("CT_Remote_" + peer.Name);
             GameObject model = null;
             Animator anim = null;
+            var weapon=new Visual();
             bool realModel = false;
             bool pendingActivate = false;
 
@@ -186,6 +219,13 @@ namespace CrabTogether
                     model = UnityEngine.Object.Instantiate(src, root.transform, false);
                     model.SetActive(false);
                     model.name = "Model";
+                    var copy=model.GetComponent<PlayerView>();
+                    if(copy!=null && copy.forkMR!=null && copy.forkMR.transform.IsChildOf(model.transform))
+                    {
+                        weapon.Weapon=copy.forkMR;weapon.Mesh=copy.forkMF;
+                        weapon.Forks=copy.forkMeshes;weapon.Materials=copy.forkMats;
+                        weapon.Standard=copy.standardController;
+                    }
                     model.transform.localPosition = Vector3.zero;
                     model.transform.localRotation = Quaternion.identity;
 
@@ -221,6 +261,8 @@ namespace CrabTogether
                             anim.runtimeAnimatorController = sp.view.anim.runtimeAnimatorController;
                         }
                         anim.applyRootMotion = false;
+                        anim.fireEvents=false;
+                        anim.cullingMode=AnimatorCullingMode.AlwaysAnimate;
                         realModel = true;
                     }
                     // 下一帧再激活克隆体，确保上面销毁的组件已经真正移除
@@ -260,6 +302,7 @@ namespace CrabTogether
 
             Visual v = new Visual
             {
+                Weapon=weapon.Weapon,Mesh=weapon.Mesh,Forks=weapon.Forks,Materials=weapon.Materials,Standard=weapon.Standard,
                 Root = root,
                 Model = model,
                 Label = tm,
@@ -278,7 +321,7 @@ namespace CrabTogether
                 }
                 catch (Exception e) { Plugin.Log.LogWarning("[Puppet] 读取动画参数失败: " + e.Message); }
             }
-            Plugin.Log.LogInfo("[Puppet] 创建远程玩家显示: " + peer.Name + (realModel ? " (真实模型+动画)" : " (占位胶囊)") + " 参数数=" + (v.ValidHashes != null ? v.ValidHashes.Count : 0));
+            Plugin.Log.LogInfo("[Puppet] 创建远程玩家显示: " + peer.Name + (realModel ? " (真实模型+动画)" : " (占位胶囊)") + "（等待首帧）");
             return v;
         }
 

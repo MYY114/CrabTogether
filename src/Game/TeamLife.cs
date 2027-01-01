@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Collections.Generic;
 using System.Reflection;
@@ -65,6 +65,7 @@ namespace CrabTogether
             w.Write(rot.x);w.Write(rot.y);w.Write(rot.z);
             w.Write(c!=null?c.fieldOfView:0f);
             w.Write(p.startingHealth>0 ? Mathf.Clamp01(p.health/p.startingHealth):0f);
+            PoseSync.WriteWeapon(w,p.view);
         }
         static void Send(byte value)
         {
@@ -148,7 +149,7 @@ namespace CrabTogether
                 {
                     until=0;
                     if(!live.Contains(watching))Cycle(1);
-                    if(!ModMenu.Visible && live.Count>1)
+                    if(Time.timeScale>0 && live.Count>1)
                     {
                         if(Input.GetKeyDown(KeyCode.LeftArrow))Cycle(-1);
                         if(Input.GetKeyDown(KeyCode.RightArrow))Cycle(1);

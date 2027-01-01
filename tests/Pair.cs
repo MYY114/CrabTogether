@@ -1,13 +1,14 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using Steamworks;
 using UnityEngine;
 using H=Host.NetSession;
 using C=Client.NetSession;
 class FakeLobby{
- public static string GetLobbyData(CSteamID l,string key){return "7";}
+ static string version="";
+ public static string GetLobbyData(CSteamID l,string key){return key=="ct_ver"?version:"";}
  public static int GetNumLobbyMembers(CSteamID l){return 2;} public static CSteamID GetLobbyMemberByIndex(CSteamID l,int i){return i==0?H.MyId:C.MyId;}
- public static bool SetLobbyData(CSteamID l,string s,string v){return true;}
+ public static bool SetLobbyData(CSteamID l,string s,string v){if(s=="ct_ver")version=v;return true;}
  public static bool SetLobbyJoinable(CSteamID l,bool b){return true;}
  public static void LeaveLobby(CSteamID l){}
  public static CSteamID GetLobbyOwner(CSteamID l){return H.MyId;}
