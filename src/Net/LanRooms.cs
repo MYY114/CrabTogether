@@ -11,8 +11,8 @@ namespace CrabTogether
     internal static class LanRooms
     {
         const int Port = 28767;
-        const string Query = "CrabTogether/7/FIND";
-        const string Reply = "CT7/ROOM/";
+        const string Query = "CrabTogether/8/FIND";
+        const string Reply = "CT8/ROOM/";
         static Socket host, search;
         static float until, next, lastReply;
         static readonly byte[] buf = new byte[128];

@@ -15,7 +15,7 @@ namespace CrabTogether
     {
         public const string PluginGuid = "com.crabtogether.mod";
         public const string PluginName = "CrabTogether";
-        public const string PluginVersion = "0.7.1";
+        public const string PluginVersion = "0.8.0";
 
         internal static ManualLogSource Log;
         internal static Plugin Instance;
@@ -35,6 +35,7 @@ namespace CrabTogether
             Log = Logger;
             WorldSync.Install();
             RespawnGuard.Install();
+            TeamLife.Install();
             AutoContinueSeconds = Config.Bind("测试", "AutoContinueSeconds", 0f, "进入标题界面后自动开始新游戏的等待秒数，0=关闭（仅自动化测试用）");
             AutoCreateLobby = Config.Bind("测试", "AutoCreateLobby", false, "进入标题界面后自动创建联机房间（仅自动化测试用）");
             SelfTestPuppet = Config.Bind("测试", "SelfTestPuppet", false, "在本地玩家前方生成一个假对端克隆体，验证远端模型/动画链路（仅自动化测试用）");
@@ -74,6 +75,7 @@ namespace CrabTogether
                 }
 
                 NetSession.Tick();
+                TeamLife.Tick();
                 WorldSync.Tick();
                 PlayerSync.Tick();
                 SelfTest.Tick();
@@ -112,6 +114,8 @@ namespace CrabTogether
                 Log.LogError("[测试] 自动开始失败: " + e);
             }
         }
+
+        private void LateUpdate(){ TeamLife.LateTick(); }
 
         private void OnGUI()
         {

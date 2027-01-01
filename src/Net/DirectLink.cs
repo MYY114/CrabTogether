@@ -109,7 +109,7 @@ namespace CrabTogether
         byte[] Proof(byte direction)
         {
             using (var mac = new HMACSHA256(Encoding.ASCII.GetBytes(Code)))
-                return mac.ComputeHash(Combine(Encoding.ASCII.GetBytes("CrabTogether/7"),new byte[]{direction},challenge,response));
+                return mac.ComputeHash(Combine(Encoding.ASCII.GetBytes("CrabTogether/8"),new byte[]{direction},challenge,response));
         }
 
         static bool Match(byte[] data, int offset, byte[] proof)

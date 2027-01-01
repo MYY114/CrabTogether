@@ -24,7 +24,8 @@ namespace CrabTogether
         Member = 9,
         Removed = 10,
         Forward = 11,
-        World = 12
+        World = 12,
+        Life = 13
     }
 
     internal struct AnimParam
@@ -47,6 +48,9 @@ namespace CrabTogether
         public float Speed;
         public bool OnGround;
         public bool HasSnapshot;
+        internal byte Life; // 0 loading, 1 alive, 2 spectating, 3 respawning
+        internal float LifeTime, HealthRatio, ViewFov;
+        internal Vector3 ViewPos, ViewAngles;
         public float PingMs = -1f;
         public AnimParam[] AnimParams;
     }
@@ -305,7 +309,7 @@ namespace CrabTogether
             }
             LobbyId = new CSteamID(r.m_ulSteamIDLobby);
             Role = NetRole.Host;
-            SteamMatchmaking.SetLobbyData(LobbyId, "ct_ver", "7");
+            SteamMatchmaking.SetLobbyData(LobbyId, "ct_ver", "8");
             SteamMatchmaking.SetLobbyData(LobbyId, "ct_name", MyName);
             SteamMatchmaking.SetLobbyData(LobbyId, "ct_host", MyId.m_SteamID.ToString());
             SteamMatchmaking.SetLobbyData(LobbyId, "ct_scene", _localScene);
@@ -407,9 +411,9 @@ namespace CrabTogether
                 return;
             }
             LobbyId = new CSteamID(r.m_ulSteamIDLobby);
-            if (SteamMatchmaking.GetLobbyData(LobbyId,"ct_ver")!="7")
+            if (SteamMatchmaking.GetLobbyData(LobbyId,"ct_ver")!="8")
             {
-                EndSession("房间版本不兼容，请双方更新到 v0.7.1");
+                EndSession("房间版本不兼容，请双方更新到 v0.8.0");
                 return;
             }
             CSteamID owner = SteamMatchmaking.GetLobbyOwner(LobbyId);
@@ -450,7 +454,7 @@ namespace CrabTogether
                 bw.Write(MyName);
                 // 追加场景名，保留旧版 Hello 的名字前缀。
                 bw.Write(_localScene ?? "");
-                bw.Write((byte)7);
+                bw.Write((byte)8);
                 bool sent = SendTo(_host, hello.ToArray(), ChannelControl, HandshakeFlags);
                 Status = (sent ? "正在连接房主" : "握手发送失败，等待重试") + "（第 " + _attempt + " 次）";
                 Plugin.Log.LogInfo("[Net] Hello: " + Status);
@@ -622,7 +626,7 @@ namespace CrabTogether
 
         private static bool Shared(MsgType t)
         {
-            return t==MsgType.Scene || t==MsgType.Chat || t==MsgType.Snapshot;
+            return t==MsgType.Life || t==MsgType.Scene || t==MsgType.Chat || t==MsgType.Snapshot;
         }
 
         private static void HandleMessage(CSteamID from, byte[] data)
@@ -671,12 +675,27 @@ namespace CrabTogether
             }
             if (type==MsgType.Snapshot)
             {
-                if(data.Length<35 || data.Length!=35+9*data[34]) return;
+                if(data.Length<35)return;
+                int end=35+9*data[34];
+                if(data.Length!=end && data.Length!=end+32)return;
+                for(int i=end;i<data.Length;i+=4)
+                {
+                    float value=BitConverter.ToSingle(data,i);
+                    if(float.IsNaN(value) || Math.Abs(value)>10000000f)return;
+                }
                 for (int i=1;i<33;i+=4)
                 {
                     float value=BitConverter.ToSingle(data,i);
                     if(float.IsNaN(value) || Math.Abs(value)>10000000f) return;
                 }
+            }
+            if(type==MsgType.Life)
+            {
+                if(data.Length!=2 || data[1]>3)return;
+                var member=Peers[from.m_SteamID];
+                member.Life=data[1];member.LifeTime=now;
+                if(Role==NetRole.Host)Relay(from,data);
+                return;
             }
             if(Role==NetRole.Host && Shared(type)) Relay(from,data);
             switch (type)
@@ -688,7 +707,7 @@ namespace CrabTogether
                     int off = 1;
                     string name = ReadString(data, ref off);
                     string scene = off < data.Length ? ReadString(data, ref off) : "";
-                    if(off+1!=data.Length || data[off]!=7 || name.Length>128 || scene.Length>256) return;
+                    if(off+1!=data.Length || data[off]!=8 || name.Length>128 || scene.Length>256) return;
                     // 回复 Welcome（含我的名字 / 场景 / 位置）
                     var ms = new MemoryStream();
                     var bw = new BinaryWriter(ms, Encoding.UTF8);
@@ -753,6 +772,15 @@ namespace CrabTogether
                     peer.OnGround = (data[off + 32] & 1) != 0;
                     peer.HasSnapshot = true;
                     peer.LastSnapshotTime = now;
+                    int view=35+9*data[34];
+                    peer.ViewFov=0;
+                    if(data.Length==view+32)
+                    {
+                        peer.ViewPos=new Vector3(BitConverter.ToSingle(data,view),BitConverter.ToSingle(data,view+4),BitConverter.ToSingle(data,view+8));
+                        peer.ViewAngles=new Vector3(BitConverter.ToSingle(data,view+12),BitConverter.ToSingle(data,view+16),BitConverter.ToSingle(data,view+20));
+                        peer.ViewFov=BitConverter.ToSingle(data,view+24);
+                        peer.HealthRatio=Math.Min(1f,Math.Max(0f,BitConverter.ToSingle(data,view+28)));
+                    }
                     // 35 字节起：动画参数块 [count][hash(4)+type(1)+value(4)] × count
                     if (data.Length >= 35)
                     {
@@ -807,7 +835,7 @@ namespace CrabTogether
                     if (Peers.TryGetValue(from.m_SteamID, out peer))
                     {
                         string nextScene=ReadString(data, 1);
-                        if (nextScene!=peer.Scene) peer.HasSnapshot=false;
+                        if (nextScene!=peer.Scene){peer.HasSnapshot=false;peer.Life=0;}
                         peer.Scene = nextScene;
                         peer.LastRecvTime = now;
                         Plugin.Log.LogInfo("[Net] 对端 " + peer.Name + " 切到场景: " + peer.Scene);

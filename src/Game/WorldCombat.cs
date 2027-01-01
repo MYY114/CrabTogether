@@ -31,6 +31,11 @@ namespace CrabTogether
         static readonly List<Mob> changed=new List<Mob>();
         static readonly List<Mob> stale=new List<Mob>();
         static uint nextLife;
+        internal static Func<RemotePeer> ObserverTarget {get;set;}
+        static RemotePeer ViewedPlayer()
+        {
+            return ObserverTarget==null ? null : ObserverTarget();
+        }
         static bool Finite(float x){return !float.IsNaN(x) && !float.IsInfinity(x);}
         static ulong KeyFor(Enemy e)
         {
@@ -176,8 +181,10 @@ namespace CrabTogether
                 var player=Player.singlePlayer;
                 if((bits&1)==0 || player==null || !Finite(yaw) || Math.Abs(yaw)>360 ||
                    !Finite(pos.x) || !Finite(pos.y) || !Finite(pos.z))continue;
-                if(!e.aggro && Nearby(e,player.transform.position,80))e.Aggro();
-                if(CanFollow(e,pos,player.transform.position))
+                var viewed=ViewedPlayer();
+                var center=viewed==null?player.transform.position:viewed.Pos;
+                if(viewed==null && !player.dead && !e.aggro && Nearby(e,center,80))e.Aggro();
+                if(CanFollow(e,pos,center))
                 {m.Position=pos;m.Yaw=yaw;m.MotionTime=Now;m.Moving=true;}
             }
         }
@@ -191,13 +198,15 @@ namespace CrabTogether
         {
             float dt=Time.deltaTime;
             var player=Player.singlePlayer;
-            if(dt<=0 || player==null || player.dead || player.inCutscene)return;
+            var viewed=ViewedPlayer();
+            if(dt<=0 || player==null || (player.dead && viewed==null) || player.inCutscene)return;
+            var center=viewed==null?player.transform.position:viewed.Pos;
             foreach(var m in mobs.Values)
             {
                 Enemy e=m.Target;
-                if(!m.Moving || m.Dead || Now-m.MotionTime>0.65f || e==null || e.dead || !e.aggro ||
+                if(!m.Moving || m.Dead || Now-m.MotionTime>0.65f || e==null || e.dead || (!e.aggro && viewed==null) ||
                    !e.gameObject.activeInHierarchy || e.rb==null || e.rb.isKinematic ||
-                   !CanFollow(e,m.Position,player.transform.position))continue;
+                   !CanFollow(e,m.Position,center))continue;
                 var t=e.transform;
                 // Cancel a divergent local charge, then return to normal interpolation.
                 if(e.isBoss && (m.Position-t.position).sqrMagnitude>12*12)

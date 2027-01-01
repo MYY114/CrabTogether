@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using UnityEngine;
 public class SteamManager {private bool m_bInitialized=true;}
 namespace UnityEngine {

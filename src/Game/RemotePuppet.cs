@@ -79,7 +79,7 @@ namespace CrabTogether
         private static void UpdatePeer(ulong key, RemotePeer peer, Camera cam, float kPos, float kRot, string localScene)
         {
             Visual v;
-            if (peer.Scene != localScene || !peer.HasSnapshot || Player.singlePlayer == null || Player.singlePlayer.view == null)
+            if (peer.Life==2 || peer.Life==3 || peer.Scene != localScene || !peer.HasSnapshot || Player.singlePlayer == null || Player.singlePlayer.view == null)
             {
                 if (_visuals.TryGetValue(key,out v) && v.Root!=null && v.Root.activeSelf)
                 {

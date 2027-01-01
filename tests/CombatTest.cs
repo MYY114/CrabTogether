@@ -65,6 +65,25 @@ public class CombatTest
             Check(WorldSync.Enabled,"HarmonyX hooks installed");
             Wait(()=>WorldSync.Status.Contains(index==0?"接入 "+(nodes-1)+" 名":"匹配 4 个"),"bind scene objects",15000);
             Barrier("baseline");
+            PlayerSync.AppendView=delegate(BinaryWriter w,Player p){
+                w.Write(11f);w.Write(12f);w.Write(13f);
+                w.Write(5f);w.Write(25f);w.Write(0f);
+                w.Write(60f);w.Write(0.75f);
+            };
+            N.Broadcast(new byte[]{(byte)MsgType.Life,(byte)(index==1?2:1)},0,Steamworks.Constants.k_nSteamNetworkingSend_Reliable);
+            Wait(delegate{
+                int down=0;
+                foreach(var peer in N.Peers.Values){
+                    if(peer.Life==0 || peer.ViewPos.z!=13f || peer.ViewAngles.y!=25f ||
+                       peer.ViewFov!=60f || peer.HealthRatio!=0.75f)return false;
+                    if(peer.Life==2)down++;
+                }
+                return down==(index==1?0:1);
+            },"observer state and camera relay");
+            Barrier("observing");
+            if(index==1)N.Broadcast(new byte[]{(byte)MsgType.Life,1},0,Steamworks.Constants.k_nSteamNetworkingSend_Reliable);
+            Wait(delegate{foreach(var peer in N.Peers.Values)if(peer.Life!=1)return false;return true;},"rejoined after spectating");
+            Barrier("alive");
             Check(Flag(1).unlocked==(index==1),"old save stays private");
             if(index==1)mob.Hit(20);
             Wait(()=>mob.health==80,"client damage routed once");

@@ -1,4 +1,4 @@
-﻿// Deliberately small game doubles for invoking the real HarmonyX hooks without a game or save file.
+// Deliberately small game doubles for invoking the real HarmonyX hooks without a game or save file.
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;

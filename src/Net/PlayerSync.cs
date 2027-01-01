@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using UnityEngine;
 
@@ -12,6 +12,7 @@ namespace CrabTogether
     {
         public const float SendInterval = 0.05f; // 20 Hz
         private static float _nextSend;
+        internal static Action<BinaryWriter,Player> AppendView;
 
         private static Animator _cachedAnim;
         private static RuntimeAnimatorController _cachedCtrl;
@@ -101,6 +102,7 @@ namespace CrabTogether
                         count++;
                     }
                 }
+                if(AppendView!=null)AppendView(bw,p);
                 bw.Flush();
                 byte[] data = ms.ToArray();
                 data[start] = (byte)count;
