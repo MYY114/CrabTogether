@@ -21,6 +21,7 @@ namespace CrabTogether
         static void ToolsTick()
         {
             var p=Player.singlePlayer;
+            PracticeTick(p);
             if(owner!=p || area!=NetSession.SceneName || p==null || p.dead)
             {
                 shield=false;owner=p;area=NetSession.SceneName;
@@ -61,7 +62,7 @@ namespace CrabTogether
                 toolsOpen=false;openingUntil=0;pending=null;choices=null;refresh=false;search=false;
                 ui.ForceClosePauseMenu();return;
             }
-            if(!Ready(Player.singlePlayer) || ui.IsLoading(false) ||
+            if((!Ready(Player.singlePlayer) && !(practice && BossWarpManager.inBossScenario && Player.singlePlayer!=null && !Player.singlePlayer.dead && !Player.singlePlayer.inCutscene)) || ui.IsLoading(false) ||
                 (!pm.windowActive && (ui.windowOpen || Time.timeScale<=0)))return;
             for(int i=0;i<pm.tabs.Count;i++)
             {
@@ -95,7 +96,20 @@ namespace CrabTogether
         static string State(bool value){return value?"已开启，点击关闭。":"已关闭，点击开启。";}
         static void ShowTools()
         {
+            if(practice && BossWarpManager.inBossScenario)
+            {
+                ToolsList(new List<Entry>{
+                    new Entry(9,"继续战斗","继续","返回当前战斗。",ToggleTools),
+                    new Entry(2,"结束挑战","退出","离开挑战并返回原地图。",LeavePractice)
+                },null);
+                return;
+            }
             choices=new List<Entry>{
+                new Entry(0,"添加微塑料","货币","选择增加的货币数量。",delegate{WalletPage(false);}),
+                new Entry(5,"添加鲜味水晶","水晶","选择增加的水晶数量。",delegate{WalletPage(true);}),
+                new Entry(11,"添加物品","物品","按类别浏览库存，可查看图标和拥有数量。",Categories),
+                new Entry(1,"添加护符","护符","选择搭便车者。强化版单独列出。",delegate{Browse(1,0);}),
+                new Entry(4,"首领挑战","Boss","选择单人首领战。",BossPage),
                 new Entry(12,"恢复生命","回血","将当前角色的生命值补满。",delegate{
                     Apply(p=>p.SetHealth(p.startingHealth),"生命已恢复");
                 }),

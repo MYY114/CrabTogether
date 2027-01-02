@@ -41,7 +41,7 @@ namespace CrabTogether
         // samples through its existing no-material path instead of sampling a wrong tile.
         static void CheckTerrain(ref Vector3 __result,float[,,] ___splatmapData)
         {
-            if(NetSession.Role==NetRole.None || ___splatmapData==null)return;
+            if(___splatmapData==null || (NetSession.Role==NetRole.None && !TideItems.PracticeTransition))return;
             if((uint)(int)__result.z>=(uint)___splatmapData.GetLength(0) ||
                (uint)(int)__result.x>=(uint)___splatmapData.GetLength(1))
                 __result.z=___splatmapData.GetLength(0);

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 using HarmonyLib;
+using System.Reflection;
 
 namespace CrabTogether
 {
@@ -19,6 +20,7 @@ namespace CrabTogether
         internal sealed class Entry
         {
             internal int art;
+            internal Sprite picture;
             internal string title,caption,detail;
             internal Action action;
             internal Entry(int icon,string name,string shortName,string desc,Action use)
@@ -106,6 +108,15 @@ namespace CrabTogether
                 h.Patch(AccessTools.Method(typeof(MoonSnailShell),"Rest"),null,new HarmonyMethod(typeof(TideItems),"Rested"),null,null,null);
                 h.Patch(AccessTools.Method(typeof(InventoryList),"SpawnCapsules"),new HarmonyMethod(typeof(TideItems),"Insert"),null,null,null,null);
                 h.Patch(AccessTools.Method(typeof(ItemButtonFlag),"Select"),new HarmonyMethod(typeof(TideItems),"Preview"),null,null,null,null);
+                // Some bosses process story events in overrides before calling Enemy.Die.
+                var guard=new HarmonyMethod(typeof(TideItems),"PracticeDeath"){priority=Priority.First};
+                foreach(var type in typeof(Enemy).Assembly.GetTypes())
+                {
+                    if(!typeof(Enemy).IsAssignableFrom(type))continue;
+                    var die=type.GetMethod("Die",BindingFlags.Instance|BindingFlags.DeclaredOnly|
+                        BindingFlags.Public|BindingFlags.NonPublic,null,new[]{typeof(HitEvent)},null);
+                    if(die!=null && !die.IsAbstract)h.Patch(die,guard,null,null,null,null);
+                }
                 NetSession.OnRoomEnded+=ModMenu.Clear;
             }
             catch(Exception ex){h.UnpatchSelf();Plugin.Log.LogError("[Tide] "+ex);}
@@ -146,7 +157,7 @@ namespace CrabTogether
             var slot=flag.gameObject.AddComponent<TideSlot>();
             slot.list=list;slot.item=item;
             flag.name="CT_Tide_"+item.caption;
-            if(flag.icon!=null){flag.icon.enabled=true;flag.icon.sprite=Art[i];flag.icon.preserveAspect=true;}
+            if(flag.icon!=null){flag.icon.enabled=true;flag.icon.sprite=item.picture!=null?item.picture:Art[i];flag.icon.preserveAspect=true;}
             if(flag.amountText!=null)flag.amountText.text="";
             var go=new GameObject("Caption",typeof(RectTransform));
             var text=go.AddComponent<Text>();var rect=text.rectTransform;
@@ -184,7 +195,7 @@ namespace CrabTogether
             var thumb=slot.list.thumbnail;
             if(thumb==null)return false;
             var item=slot.item;
-            thumb.icon.enabled=true;thumb.icon.sprite=Art[item.art];thumb.icon.material=null;
+            thumb.icon.enabled=true;thumb.icon.sprite=item.picture!=null?item.picture:Art[item.art];thumb.icon.material=null;
             Label(thumb.displayName,item.title);
             Label(thumb.description,item.detail,true);
             return false;
